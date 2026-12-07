@@ -26,31 +26,61 @@ function dateTime(value: unknown, label: string): DateTime {
   return parsed;
 }
 
+function dateOnly(value: unknown, label: string): DateTime {
+  const input = text(value, label, 10, true);
+  if (!input || !/^\d{4}-\d\d-\d\d$/.test(input)) throw new SubmissionError(`${label} ei ole kelvollinen.`);
+  const parsed = DateTime.fromISO(input, { zone: ZONE });
+  if (!parsed.isValid || parsed.toISODate() !== input) throw new SubmissionError(`${label} ei ole kelvollinen.`);
+  return parsed;
+}
+
+function website(value: unknown, label = 'Tapahtuman verkkosivu', maxLength = 2048): string {
+  const input = text(value, label, maxLength, true);
+  if (!input) throw new SubmissionError(`${label} puuttuu.`);
+  try {
+    const hasScheme = /^[a-z][a-z\d+.-]*:/i.test(input);
+    const url = new URL(hasScheme ? input : `https://${input}`);
+    if (url.protocol !== 'https:' || !url.hostname.includes('.') || url.username || url.password) throw new Error('Invalid URL');
+    return url.href;
+  } catch {
+    throw new SubmissionError('Anna kelvollinen HTTPS-verkkosivu.');
+  }
+}
+
+function publicContact(value: unknown): string {
+  const contact = text(value, 'Yhteystieto', 254, true);
+  if (!contact) throw new SubmissionError('Anna sähköpostiosoite, Instagram-käyttäjätunnus tai HTTPS-linkki.');
+  if (!/^[a-z][a-z\d+.-]*:/i.test(contact) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact)) return contact;
+  const profile = /^(?:https:\/\/)?(?:www\.)?instagram\.com\/([a-zA-Z0-9._]{1,30})\/?$/i.exec(contact);
+  if (profile) return `@${profile[1]}`;
+  if (contact.includes('/') || /^www\./i.test(contact) || /^[a-z][a-z\d+.-]*:/i.test(contact)) {
+    return website(contact, 'Yhteystieto', 254);
+  }
+  const handle = contact.replace(/^@/, '');
+  if (!/^[a-zA-Z0-9._]{1,30}$/.test(handle)) {
+    throw new SubmissionError('Anna kelvollinen sähköpostiosoite, Instagram-käyttäjätunnus tai HTTPS-linkki.');
+  }
+  return `@${handle}`;
+}
+
 export function validateSubmission(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new SubmissionError('Ilmoitus ei ole kelvollinen.');
   const data = Object.fromEntries(Object.entries(value));
   const name = text(data.name, 'Tapahtuman nimi', 150, true);
   const city = municipalityName(data.city);
-  if (!city) throw new SubmissionError('Valitse kelvollinen suomalainen kunta.');
-  const start = dateTime(data.startDate, 'Alkuaika');
-  const end = dateTime(data.endDate, 'Päättymisaika');
-  if (end <= start || end > start.plus({ days: 7 })) throw new SubmissionError('Päättymisajan on oltava alkuaikaa myöhemmin, enintään viikon päässä.');
-  const organizer = text(data.organizer, 'Järjestäjä', 150, true);
-  const link = text(data.link, 'Verkkosivu', 2048);
-  const location = text(data.location, 'Tapahtumapaikka', 250);
-  if (link) {
-    try {
-      if (new URL(link).protocol !== 'https:') throw new Error('Invalid URL');
-    } catch {
-      throw new SubmissionError('Anna kelvollinen HTTPS-verkkosivu.');
-    }
+  if (!city) throw new SubmissionError('Anna kelvollinen suomalainen kaupunki tai kunta.');
+  const allDay = typeof data.startDate === 'string' && /^\d{4}-\d\d-\d\d$/.test(data.startDate);
+  const start = allDay ? dateOnly(data.startDate, 'Alkamispäivä') : dateTime(data.startDate, 'Alkuaika');
+  const end = allDay ? dateOnly(data.endDate, 'Päättymispäivä') : dateTime(data.endDate, 'Päättymisaika');
+  if (allDay ? end < start || end >= start.plus({ days: 7 }) : end <= start || end > start.plus({ days: 7 })) {
+    throw new SubmissionError(allDay
+      ? 'Päättymispäivä ei voi olla ennen alkamispäivää. Tapahtuma voi kestää enintään seitsemän päivää.'
+      : 'Päättymisajan on oltava alkuaikaa myöhemmin, enintään viikon päässä.');
   }
-  const contact = text(data.contactEmail, 'Yhteystieto', 254, true);
-  if (!contact) throw new SubmissionError('Anna sähköpostiosoite tai Instagram-käyttäjätunnus.');
-  const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact);
-  const isInstagram = /^@?[a-zA-Z0-9._]{1,30}$/.test(contact);
-  if (!isEmail && !isInstagram) throw new SubmissionError('Anna kelvollinen sähköpostiosoite tai Instagram-käyttäjätunnus.');
-  const publicContact = isEmail ? contact : `@${contact.replace(/^@/, '')}`;
+  const organizer = text(data.organizer, 'Järjestäjä', 150, true);
+  const link = website(data.link);
+  const location = text(data.location, 'Tapahtumapaikka', 250);
+  const contact = publicContact(data.contactEmail);
   if (data.publicationConsent !== true) throw new SubmissionError('Hyväksy tapahtuman tietojen julkaiseminen.');
   const description = text(data.description, 'Kuvaus', MAX_DESCRIPTION);
   const untilText = text(data.repeatUntil, 'Toiston päättymispäivä', 10);
@@ -64,8 +94,8 @@ export function validateSubmission(value: unknown) {
     repeatUntil = until.toJSDate();
   }
   return {
-    name, city, startDate: start.toJSDate(), endDate: end.toJSDate(), repeatUntil,
-    link, location, organizer, contactEmail: publicContact,
+    name, city, startDate: start.toJSDate(), endDate: (allDay ? end.endOf('day') : end).toJSDate(), allDay, repeatUntil,
+    link, location, organizer, contactEmail: contact,
     description: description ? sanitizeHtml(description, { allowedTags: [], allowedAttributes: {} }) : null,
     status: 'pending',
   };

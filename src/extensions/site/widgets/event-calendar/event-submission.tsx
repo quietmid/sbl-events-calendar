@@ -1,13 +1,40 @@
 import { httpClient } from '@wix/essentials';
-import { useState, type FormEvent } from 'react';
+import { DateTime } from 'luxon';
+import { useId, useState, type FormEvent } from 'react';
 import municipalities from '../../../../lib/finnish-municipalities-2026.json';
 import styles from './event-calendar.module.css';
+
+export function toSubmissionDate(value: string): string | null {
+  if (!/^\d{2}\/\d{2}\/\d{4}$/.test(value)) return null;
+  const date = DateTime.fromFormat(value, 'MM/dd/yyyy');
+  return date.isValid && date.toFormat('MM/dd/yyyy') === value ? date.toISODate() : null;
+}
+
+export function validateSubmissionDates(values: { startDate: string; endDate: string }) {
+  const start = toSubmissionDate(values.startDate);
+  const end = toSubmissionDate(values.endDate);
+  const errors = {
+    start: start ? '' : 'Anna kelvollinen päivämäärä muodossa mm/dd/yyyy.',
+    end: end ? '' : 'Anna kelvollinen päivämäärä muodossa mm/dd/yyyy.',
+  };
+  if (!start || !end) return { start, end, errors };
+  const firstDay = DateTime.fromISO(start, { zone: 'Europe/Helsinki' });
+  const lastDay = DateTime.fromISO(end, { zone: 'Europe/Helsinki' });
+  if (lastDay < firstDay || lastDay >= firstDay.plus({ days: 7 })) {
+    errors.end = 'Päättymispäivä ei voi olla ennen alkamispäivää. Tapahtuma voi kestää enintään seitsemän päivää.';
+  }
+  return { start, end, errors };
+}
 
 export default function EventSubmission({ baseApiUrl }: { baseApiUrl: string }) {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
-  const [repeat, setRepeat] = useState(false);
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [endDateEdited, setEndDateEdited] = useState(false);
+  const [dateErrors, setDateErrors] = useState({ start: '', end: '' });
+  const id = useId();
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -15,15 +42,18 @@ export default function EventSubmission({ baseApiUrl }: { baseApiUrl: string }) 
     const values = new FormData(form);
     setError('');
     setMessage('');
+    const { start, end, errors } = validateSubmissionDates({ startDate, endDate });
+    setDateErrors(errors);
+    if (!start || !end || errors.start || errors.end) return;
     setSending(true);
     try {
       const response = await httpClient.fetchWithAuth(`${baseApiUrl}/api/events`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: values.get('name'), startDate: values.get('startDate'), endDate: values.get('endDate'),
-          city: values.get('city'), link: values.get('link'), location: values.get('location'), organizer: values.get('organizer'),
+          name: values.get('name'), startDate: start, endDate: end,
+          city: values.get('city'), link: values.get('link'), organizer: values.get('organizer'),
           contactEmail: values.get('contactEmail'), publicationConsent: values.has('publicationConsent'),
-          description: values.get('description'), repeatUntil: repeat ? values.get('repeatUntil') : null,
+          description: values.get('description'),
         }),
       });
       const result: unknown = await response.json();
@@ -32,7 +62,9 @@ export default function EventSubmission({ baseApiUrl }: { baseApiUrl: string }) 
           ? result.error : 'Lähettäminen ei onnistunut.');
       }
       form.reset();
-      setRepeat(false);
+      setStartDate('');
+      setEndDate('');
+      setEndDateEdited(false);
       setMessage('Tapahtuma lähetettiin tarkistettavaksi.');
     } catch (failure) {
       console.error('Event submission failed', failure);
@@ -44,19 +76,36 @@ export default function EventSubmission({ baseApiUrl }: { baseApiUrl: string }) 
 
   return (
     <form className={styles.submission} onSubmit={submit}>
-      <p>Tapahtuma tarkistetaan ennen julkaisua. Lähetetyt tiedot julkaistaan hyväksytyn tapahtuman yhteydessä. Ajat ilmoitetaan Suomen ajassa.</p>
+      <p>Tapahtuma tarkistetaan ennen julkaisua. Lähetetyt tiedot julkaistaan hyväksytyn tapahtuman yhteydessä. Päivämäärät ilmoitetaan Suomen ajassa.</p>
+      <p>Kaikki kentät ovat pakollisia, ellei toisin mainita. Tapahtuma voi kestää enintään viikon.</p>
       <label>Tapahtuman nimi <input name="name" maxLength={150} required /></label>
-      <label>Alkuaika <input name="startDate" type="datetime-local" required /></label>
-      <label>Päättymisaika <input name="endDate" type="datetime-local" required /></label>
-      <label>Kaupunki tai kunta <select name="city" required defaultValue=""><option value="" disabled>Valitse kunta</option>{municipalities.map((city) => <option key={city} value={city}>{city}</option>)}</select></label>
-      <label>Tapahtumapaikka (valinnainen) <input name="location" maxLength={250} /></label>
-      <label>Tapahtuman HTTPS-verkkosivu (valinnainen) <input name="link" type="url" maxLength={2048} /></label>
-      <label>Järjestäjä <input name="organizer" maxLength={150} required /></label>
-      <label>Julkinen sähköpostiosoite tai Instagram-käyttäjätunnus <input name="contactEmail" type="text" maxLength={254} required /></label>
+      <label>Alkamispäivä (mm/dd/yyyy)
+        <input name="startDate" type="text" placeholder="mm/dd/yyyy" maxLength={10} required
+          value={startDate} aria-invalid={!!dateErrors.start} aria-describedby={dateErrors.start ? `${id}-start-error` : undefined}
+          onChange={(event) => {
+            setStartDate(event.target.value);
+            if (!endDateEdited) setEndDate(event.target.value);
+            setDateErrors({ start: '', end: '' });
+          }} />
+      </label>
+      {dateErrors.start && <span id={`${id}-start-error`} className={styles.fieldError} role="alert">{dateErrors.start}</span>}
+      <label>Päättymispäivä (mm/dd/yyyy)
+        <input name="endDate" type="text" placeholder="mm/dd/yyyy" maxLength={10} required
+          value={endDate} aria-invalid={!!dateErrors.end} aria-describedby={dateErrors.end ? `${id}-end-error` : undefined}
+          onChange={(event) => {
+            setEndDate(event.target.value);
+            setEndDateEdited(true);
+            setDateErrors({ start: '', end: '' });
+          }} />
+      </label>
+      {dateErrors.end && <span id={`${id}-end-error`} className={styles.fieldError} role="alert">{dateErrors.end}</span>}
+      <label>Kaupunki <input name="city" list={`${id}-cities`} maxLength={100} required placeholder="Esimerkiksi Helsinki" /></label>
+      <datalist id={`${id}-cities`}>{municipalities.map((city) => <option key={city} value={city} />)}</datalist>
+      <label>Tapahtuman verkkosivu <input name="link" type="text" inputMode="url" placeholder="Facebook, Instagram tai verkkosivu" maxLength={2048} required /></label>
+      <label>Järjestäjä <input name="organizer" placeholder="Oma nimesi tai organisaatiosi nimi" maxLength={150} required /></label>
+      <label>Järjestäjän julkinen yhteystieto (sähköpostiosoite, Instagram-käyttäjätunnus tai verkkosivun linkki) <input name="contactEmail" type="text" placeholder="Sähköposti, Instagram, Facebook tai https://verkkosivu" maxLength={254} required /></label>
       <label><input name="publicationConsent" type="checkbox" required /> Hyväksyn tapahtuman tietojen ja yhteystiedon julkaisemisen.</label>
       <label>Kuvaus (valinnainen) <textarea name="description" maxLength={5000} rows={5} /></label>
-      <label><input type="checkbox" checked={repeat} onChange={(event) => setRepeat(event.target.checked)} /> Toista viikoittain</label>
-      {repeat && <label>Toiston viimeinen päivä <input name="repeatUntil" type="date" required /></label>}
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
       <button className={styles.submitToggle} type="submit" disabled={sending}>Lähetä tarkistettavaksi</button>

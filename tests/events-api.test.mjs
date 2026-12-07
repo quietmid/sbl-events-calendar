@@ -164,7 +164,7 @@ async function getEvents(query = '') {
 const validSubmission = {
   name: 'Practice', city: 'Helsinki', startDate: '2026-12-07T18:00',
   endDate: '2026-12-07T20:00', contactEmail: 'contact@example.com', organizer: 'Breaking crew',
-  publicationConsent: true,
+  link: 'https://example.com', publicationConsent: true,
 };
 const submit = (body) => POST({ request: new Request('https://example.com/api/events', {
   method: 'POST', body: JSON.stringify(body),
@@ -187,21 +187,74 @@ test('invalid submissions never reach the collection', async () => {
   assert.equal((await submit({ ...valid, city: 'Helsinkii' })).status, 400);
   assert.equal((await submit({ ...valid, endDate: '' })).status, 400);
   assert.equal((await submit({ ...valid, endDate: valid.startDate })).status, 400);
+  assert.equal((await submit({ ...valid, endDate: '2026-12-06T20:00' })).status, 400);
+  assert.equal((await submit({ ...valid, startDate: '2026-02-29T18:00' })).status, 400);
   assert.equal((await submit({ ...valid, contactEmail: '' })).status, 400);
   assert.equal((await submit({ ...valid, contactEmail: '@bad handle' })).status, 400);
   assert.equal((await submit({ ...valid, organizer: '' })).status, 400);
   assert.equal((await submit({ ...valid, publicationConsent: false })).status, 400);
+  assert.equal((await submit({ ...valid, link: '' })).status, 400);
   assert.equal((await submit({ ...valid, link: 'javascript:alert(1)' })).status, 400);
+  assert.equal((await submit({ ...valid, link: 'http://example.com' })).status, 400);
   assert.equal(inserted.length, 0);
 });
 
-test('submission accepts an Instagram handle without a webpage or specific location', async () => {
+test('submission accepts an Instagram profile and website without a specific location', async () => {
   inserted = [];
   limits.clear();
-  assert.equal((await submit({ ...validSubmission, contactEmail: 'BreakingCrew' })).status, 201);
+  assert.equal((await submit({ ...validSubmission, contactEmail: 'instagram.com/BreakingCrew', link: 'instagram.com/event' })).status, 201);
   assert.equal(inserted[0].item.contactEmail, '@BreakingCrew');
   assert.equal(inserted[0].item.location, null);
-  assert.equal(inserted[0].item.link, null);
+  assert.equal(inserted[0].item.link, 'https://instagram.com/event');
+});
+
+test('submission accepts Facebook and HTTPS website contacts but rejects unsafe links', async () => {
+  limits.clear();
+  inserted = [];
+  for (const [contact, expected] of [
+    ['facebook.com/breakingcrew', 'https://facebook.com/breakingcrew'],
+    ['https://example.com', 'https://example.com/'],
+    ['@breaking.crew', '@breaking.crew'],
+  ]) {
+    assert.equal((await submit({ ...validSubmission, contactEmail: contact })).status, 201);
+    assert.equal(inserted.at(-1).item.contactEmail, expected);
+  }
+  for (const contact of ['http://facebook.com/breakingcrew', 'javascript:alert(1)', 'https://user:pass@example.com']) {
+    assert.equal((await submit({ ...validSubmission, contactEmail: contact })).status, 400);
+  }
+});
+
+test('equivalent website contacts share the per-contact limit', async () => {
+  limits.clear();
+  for (let index = 0; index < 5; index++) {
+    const contactEmail = index % 2 ? 'https://facebook.com/breakingcrew' : 'facebook.com/breakingcrew';
+    assert.equal((await submit({ ...validSubmission, contactEmail })).status, 201);
+  }
+  assert.equal((await submit({ ...validSubmission, contactEmail: 'facebook.com/breakingcrew' })).status, 429);
+});
+
+test('date-only submissions save inclusive Helsinki days and reject invalid ranges', async () => {
+  limits.clear();
+  inserted = [];
+  const submission = { ...validSubmission, startDate: '2027-03-28', endDate: '2027-03-28' };
+  assert.equal((await submit(submission)).status, 201);
+  assert.equal(inserted[0].item.allDay, true);
+  assert.equal(inserted[0].item.startDate.toISOString(), '2027-03-27T22:00:00.000Z');
+  assert.equal(inserted[0].item.endDate.toISOString(), '2027-03-28T20:59:59.999Z');
+  assert.equal((await submit({ ...submission, endDate: '2027-03-27' })).status, 400);
+  assert.equal((await submit({ ...submission, endDate: '2027-04-04' })).status, 400);
+  assert.equal((await submit({ ...submission, startDate: '2027-02-29' })).status, 400);
+});
+
+test('approved date-only events expose the all-day flag without affecting existing timed events', async () => {
+  rows.push({ ...rows[0], _id: 'all-day', allDay: true, startDate: '2026-11-22T22:00:00.000Z', endDate: '2026-11-23T21:59:59.999Z' });
+  try {
+    const events = await getEvents();
+    assert.equal(events.find((item) => item.id === 'all-day').allDay, true);
+    assert.equal(events.find((item) => item.id === 'approved').allDay, false);
+  } finally {
+    rows.pop();
+  }
 });
 
 test('the per-contact limit is atomic and expires after one hour', async () => {
@@ -210,7 +263,7 @@ test('the per-contact limit is atomic and expires after one hour', async () => {
   const clock = mock.method(Date, 'now', () => 1_000_000_000);
   try {
     const responses = await Promise.all(Array.from({ length: 6 }, (_, index) =>
-      submit({ ...validSubmission, contactEmail: index % 2 ? '@BREAKINGCREW' : 'breakingcrew' })));
+      submit({ ...validSubmission, contactEmail: index % 2 ? 'https://instagram.com/BREAKINGCREW' : 'breakingcrew' })));
     assert.equal(responses.filter((response) => response.status === 201).length, 5);
     assert.equal(responses.filter((response) => response.status === 429).length, 1);
     assert.equal(inserted.length, 5);

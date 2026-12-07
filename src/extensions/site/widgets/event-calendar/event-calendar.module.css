@@ -156,6 +156,15 @@
   font: inherit;
 }
 
+.submission input::placeholder {
+  color: #666;
+  opacity: 1;
+}
+
+.fieldError {
+  color: #a32020;
+}
+
 .eventDate,
 .eventCity {
   color: #555;

@@ -62,6 +62,7 @@ type EventRecord = {
   name?: unknown;
   startDate?: unknown;
   endDate?: unknown;
+  allDay?: unknown;
   repeatUntil?: unknown;
   cancelledDates?: unknown;
   country?: unknown;
@@ -164,6 +165,7 @@ function toPublicEvent(item: EventRecord): PublicEvent {
     name: requiredString(item.name, 'name'),
     startDate: toIsoDateTime(item.startDate, 'startDate'),
     endDate: toOptionalIsoDateTime(item.endDate),
+    allDay: item.allDay === true,
     city: municipalityName(item.city),
     organizer: typeof item.organizer === 'string' && item.organizer.trim() ? item.organizer.trim() : null,
     location: typeof item.location === 'string' && item.location.trim() ? item.location.trim() : null,

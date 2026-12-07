@@ -65,7 +65,7 @@ mock.module(new URL('../src/extensions/site/widgets/event-calendar/useEvents.ts'
 });
 
 const { default: EventCalendarView, EventDialog, SubmissionDialog } = await import('../src/extensions/site/widgets/event-calendar/event-calendar-view.tsx');
-const { default: EventSubmission } = await import('../src/extensions/site/widgets/event-calendar/event-submission.tsx');
+const { default: EventSubmission, toSubmissionDate, validateSubmissionDates } = await import('../src/extensions/site/widgets/event-calendar/event-submission.tsx');
 
 test('monthly events appear once in date order without week headings', () => {
   const now = new Date();
@@ -97,7 +97,43 @@ test('submission opens in a labelled dialog with a close button', () => {
 test('submission offers a visible button without requiring Turnstile', () => {
   const html = renderToStaticMarkup(React.createElement(EventSubmission, { baseApiUrl: 'https://example.com' }));
   assert.match(html, /<button class="submitToggle" type="submit">Lähetä tarkistettavaksi<\/button>/);
-  assert.match(html, /sähköpostiosoite tai Instagram-käyttäjätunnus/);
+  assert.match(html, /sähköpostiosoite, Instagram-käyttäjätunnus tai verkkosivun linkki/);
+});
+
+test('submission uses typed dates, city and required event link without time or location fields', () => {
+  const html = renderToStaticMarkup(React.createElement(EventSubmission, { baseApiUrl: 'https://example.com' }));
+  assert.match(html, /Alkamispäivä \(mm\/dd\/yyyy\)[\s\S]*name="startDate" type="text" placeholder="mm\/dd\/yyyy"/);
+  assert.match(html, /Päättymispäivä \(mm\/dd\/yyyy\)[\s\S]*name="endDate" type="text" placeholder="mm\/dd\/yyyy"/);
+  assert.match(html, /Kaupunki <input name="city"[^>]*required/);
+  assert.match(html, /Tapahtuman verkkosivu <input name="link"[^>]*placeholder="Facebook, Instagram tai verkkosivu"[^>]*required/);
+  assert.match(html, /name="organizer" placeholder="Oma nimesi tai organisaatiosi nimi"/);
+  assert.match(html, /Järjestäjän julkinen yhteystieto[^<]*<input name="contactEmail"[^>]*placeholder="Sähköposti, Instagram, Facebook tai https:\/\/verkkosivu"/);
+  assert.doesNotMatch(html, /name="startTime"|name="endTime"|name="location"|datetime-local|repeatUntil|Toista viikoittain/);
+});
+
+test('typed dates use month/day order and reject invalid calendar dates', () => {
+  assert.equal(toSubmissionDate('12/07/2026'), '2026-12-07');
+  assert.equal(toSubmissionDate('02/29/2028'), '2028-02-29');
+  for (const date of ['02/29/2026', '13/01/2026', '2/01/2026', '2026-12-07']) {
+    assert.equal(toSubmissionDate(date), null);
+  }
+});
+
+test('submission dates allow one to seven days but reject earlier or longer events', () => {
+  const values = { startDate: '12/07/2026', endDate: '12/07/2026' };
+  assert.deepEqual(validateSubmissionDates(values).errors, { start: '', end: '' });
+  assert.deepEqual(validateSubmissionDates({ ...values, endDate: '12/13/2026' }).errors, { start: '', end: '' });
+  assert.notEqual(validateSubmissionDates({ ...values, endDate: '12/06/2026' }).errors.end, '');
+  assert.notEqual(validateSubmissionDates({ ...values, endDate: '12/14/2026' }).errors.end, '');
+});
+
+test('the event dialog shows only Finnish dates for all-day submissions', () => {
+  const html = renderToStaticMarkup(React.createElement(EventDialog, {
+    event: { ...event, allDay: true, startDate: '2026-11-30T22:00:00.000Z', endDate: '2026-12-01T21:59:59.999Z' },
+    onDismiss() {}, trigger: null,
+  }));
+  assert.match(html, /<dt>Päivämäärä<\/dt><dd>1\.12\.<\/dd>/);
+  assert.doesNotMatch(html, /00:00|23:59/);
 });
 
 test('an event flyer and city are shown beside the event title in Finnish', () => {

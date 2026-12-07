@@ -46,6 +46,7 @@ export function EventDialog({ event, onDismiss, trigger }: {
   const formatDateTime = (value: string) => new Date(value).toLocaleString('fi-FI', {
     dateStyle: 'medium',
     timeStyle: 'short',
+    timeZone: 'Europe/Helsinki',
   });
 
   return (
@@ -84,8 +85,10 @@ export function EventDialog({ event, onDismiss, trigger }: {
           <div className={styles.detailRow}>
             <DetailIcon type="date" />
             <div>
-              <dt>Aika</dt>
-              <dd>{formatDateTime(event.startDate)}{event.endDate && ` – ${formatDateTime(event.endDate)}`}</dd>
+              <dt>{event.allDay ? 'Päivämäärä' : 'Aika'}</dt>
+              <dd>{event.allDay
+                ? formatEventDates(event.startDate, event.endDate)
+                : <>{formatDateTime(event.startDate)}{event.endDate && ` – ${formatDateTime(event.endDate)}`}</>}</dd>
             </div>
           </div>
           <div className={styles.detailRow}>

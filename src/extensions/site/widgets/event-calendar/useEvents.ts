@@ -30,6 +30,7 @@ function isPublicEvent(value: unknown): value is PublicEvent {
     typeof value.name === 'string' &&
     typeof value.startDate === 'string' &&
     (value.endDate === null || typeof value.endDate === 'string') &&
+    typeof value.allDay === 'boolean' &&
     (value.city === null || typeof value.city === 'string') &&
     (value.organizer === null || typeof value.organizer === 'string') &&
     (value.location === null || typeof value.location === 'string') &&

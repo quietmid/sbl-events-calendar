@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { DateTime } from 'luxon';
 import {
   formatEventDates,
   getMonthRange,
@@ -8,7 +9,8 @@ import {
 } from '../src/extensions/site/widgets/event-calendar/calendar.ts';
 
 function localDate(date) {
-  return [date.getFullYear(), date.getMonth() + 1, date.getDate()];
+  const finnishDate = DateTime.fromJSDate(date, { zone: 'Europe/Helsinki' });
+  return [finnishDate.year, finnishDate.month, finnishDate.day];
 }
 
 function event(id, start, end = null) {
@@ -45,4 +47,11 @@ test('date labels show single days and multi-day ranges', () => {
   assert.equal(formatEventDates('2026-12-01T10:00:00', null), '1.12.');
   assert.equal(formatEventDates('2026-12-04T10:00:00', '2026-12-06T19:00:00'), '4.–6.12.');
   assert.equal(formatEventDates('2026-12-30T10:00:00', '2027-01-02T19:00:00'), '30.12.2026–2.1.2027');
+});
+
+test('all-day events use Helsinki dates and appear in the correct month', () => {
+  const newYear = { id: 'new-year', allDay: true, startDate: '2026-12-31T22:00:00.000Z', endDate: '2027-01-01T21:59:59.999Z' };
+  assert.equal(formatEventDates(newYear.startDate, newYear.endDate), '1.1.');
+  assert.deepEqual(getEventsForMonth(new Date(2026, 11, 1), [newYear]), []);
+  assert.deepEqual(getEventsForMonth(new Date(2027, 0, 1), [newYear]), [newYear]);
 });

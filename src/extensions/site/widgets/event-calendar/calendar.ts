@@ -1,9 +1,13 @@
+import { DateTime } from 'luxon';
 import type { PublicEvent } from '../../../../lib/events';
 
+const HELSINKI = 'Europe/Helsinki';
+
 export function getMonthRange(date: Date) {
+  const start = DateTime.fromObject({ year: date.getFullYear(), month: date.getMonth() + 1, day: 1 }, { zone: HELSINKI });
   return {
-    start: new Date(date.getFullYear(), date.getMonth(), 1),
-    end: new Date(date.getFullYear(), date.getMonth() + 1, 1),
+    start: start.toJSDate(),
+    end: start.plus({ months: 1 }).toJSDate(),
   };
 }
 
@@ -21,8 +25,12 @@ export function getEventsForMonth(date: Date, events: PublicEvent[]) {
 }
 
 export function formatEventDates(startDate: string, endDate: string | null): string {
-  const start = new Date(startDate);
-  const end = endDate ? new Date(endDate) : start;
+  const getDate = (value: string) => {
+    const date = DateTime.fromISO(value, { zone: HELSINKI });
+    return new Date(date.year, date.month - 1, date.day);
+  };
+  const start = getDate(startDate);
+  const end = endDate ? getDate(endDate) : start;
   const startLabel = `${start.getDate()}.${start.getMonth() + 1}.`;
   if (start.toDateString() === end.toDateString()) return startLabel;
   if (start.getFullYear() === end.getFullYear() && start.getMonth() === end.getMonth()) {

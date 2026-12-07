@@ -11,6 +11,7 @@ const eventsCollection = {
     { key: 'name', displayName: 'Nimi', type: 'TEXT' },
     { key: 'startDate', displayName: 'Alkuaika', type: 'DATETIME' },
     { key: 'endDate', displayName: 'Päättymisaika', type: 'DATETIME' },
+    { key: 'allDay', displayName: 'Koko päivän tapahtuma', type: 'BOOLEAN' },
     {
       key: 'repeatUntil',
       displayName: 'Viikoittainen toisto päättyy',
@@ -37,7 +38,7 @@ const eventsCollection = {
     },
     { key: 'organizer', displayName: 'Järjestäjä', type: 'TEXT' },
     { key: 'location', displayName: 'Tapahtumapaikka', type: 'TEXT' },
-    { key: 'contactEmail', displayName: 'Julkinen yhteystieto', description: 'Hyväksyttyjen tapahtumien julkinen sähköpostiosoite tai Instagram-käyttäjätunnus.', type: 'TEXT' },
+    { key: 'contactEmail', displayName: 'Julkinen yhteystieto', description: 'Hyväksyttyjen tapahtumien julkinen sähköposti, Instagram-käyttäjätunnus tai verkkosivun linkki.', type: 'TEXT' },
     { key: 'description', displayName: 'Kuvaus', type: 'RICH_TEXT' },
     {
       key: 'link',
