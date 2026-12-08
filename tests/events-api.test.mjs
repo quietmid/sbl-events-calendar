@@ -9,8 +9,11 @@ registerHooks({
     if (specifier === './municipalities' && context.parentURL?.endsWith('/src/lib/submission.ts')) {
       return nextResolve('./municipalities.ts', context);
     }
-    if ((specifier === '../../lib/events' || specifier === '../../lib/countries' || specifier === '../../lib/municipalities' || specifier === '../../lib/recurrence' || specifier === '../../lib/submission' || specifier === '../../lib/submission-limit') &&
+    if ((specifier === '../../lib/events' || specifier === '../../lib/countries' || specifier === '../../lib/municipalities' || specifier === '../../lib/recurrence' || specifier === '../../lib/submission' || specifier === '../../lib/submission-limit' || specifier === '../../lib/flyer-upload') &&
         context.parentURL?.endsWith('/src/pages/api/events.ts')) {
+      return nextResolve(`${specifier}.ts`, context);
+    }
+    if ((specifier === './submission' || specifier === './events') && context.parentURL?.endsWith('/src/lib/flyer-upload.ts')) {
       return nextResolve(`${specifier}.ts`, context);
     }
     return nextResolve(specifier, context);
@@ -142,6 +145,12 @@ const items = {
 
 mock.module('@wix/data', { namedExports: { items } });
 mock.module('@wix/essentials', { namedExports: { auth: { elevate: (fn) => fn } } });
+const mediaFiles = {
+  async generateFileUploadUrl() { return { uploadUrl: 'https://upload.example.com/file' }; },
+  async getFileDescriptor() { return { operationStatus: 'READY', mediaType: 'IMAGE', url: 'https://static.wixstatic.com/media/test.png' }; },
+  async bulkDeleteFiles() {},
+};
+mock.module('@wix/media', { namedExports: { files: mediaFiles } });
 mock.module('@wix/sdk', {
   namedExports: {
     media: {
@@ -169,6 +178,153 @@ const validSubmission = {
 const submit = (body) => POST({ request: new Request('https://example.com/api/events', {
   method: 'POST', body: JSON.stringify(body),
 }) });
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/a9sAAAAASUVORK5CYII=', 'base64');
+const submitFlyer = (body, bytes, type = 'image/png') => {
+  const form = new FormData();
+  form.set('submission', JSON.stringify(body));
+  form.set('flyer', new File([bytes], 'poster.png', { type }));
+  return POST({ request: new Request('https://example.com/api/events', { method: 'POST', body: form }) });
+};
+
+test('multipart submissions without a flyer continue to save normally', async () => {
+  inserted = [];
+  limits.clear();
+  const form = new FormData();
+  form.set('submission', JSON.stringify(validSubmission));
+  const response = await POST({ request: new Request('https://example.com/api/events', { method: 'POST', body: form }) });
+  assert.equal(response.status, 201);
+  assert.equal(inserted[0].item.status, 'pending');
+  assert.equal(inserted[0].item.picture, undefined);
+});
+
+test('a valid flyer is uploaded and saved with the pending submission', async () => {
+  inserted = [];
+  limits.clear();
+  const generate = mock.method(mediaFiles, 'generateFileUploadUrl', async (mime, options) => {
+    assert.equal(mime, 'image/png');
+    assert.equal(options.private, false);
+    assert.equal(options.filePath, '/event-calendar-flyers');
+    return { uploadUrl: 'https://upload.example.com/file' };
+  });
+  const fetchMock = mock.method(globalThis, 'fetch', async (_url, options) => {
+    assert.equal(options.method, 'PUT');
+    assert.equal(options.headers['Content-Type'], 'image/png');
+    return Response.json({ file: { id: 'test.png' } });
+  });
+  try {
+    const response = await submitFlyer(validSubmission, png);
+    assert.equal(response.status, 201);
+    assert.equal(inserted[0].item.status, 'pending');
+    assert.equal(inserted[0].item.picture, 'https://static.wixstatic.com/media/test.png');
+    assert.doesNotMatch(JSON.stringify(await response.json()), /static\.wixstatic\.com/);
+    assert.equal(generate.mock.callCount(), 1);
+    assert.equal(fetchMock.mock.callCount(), 1);
+  } finally {
+    generate.mock.restore();
+    fetchMock.mock.restore();
+  }
+});
+
+test('a submitted flyer stays out of the public feed until its event is approved', async () => {
+  inserted = [];
+  limits.clear();
+  const fetchMock = mock.method(globalThis, 'fetch', async () => Response.json({ file: { id: 'test.png' } }));
+  try {
+    assert.equal((await submitFlyer({ ...validSubmission, startDate: '2026-11-22T18:00', endDate: '2026-11-22T20:00' }, png)).status, 201);
+    const record = { ...inserted[0].item, _id: 'submitted-flyer' };
+    rows.push(record);
+    assert.equal((await getEvents()).some((event) => event.id === record._id), false);
+    record.status = 'approved';
+    assert.equal((await getEvents()).find((event) => event.id === record._id).picture, 'https://static.wixstatic.com/media/test.png');
+  } finally {
+    if (rows.at(-1)?._id === 'submitted-flyer') rows.pop();
+    fetchMock.mock.restore();
+  }
+});
+
+test('oversized and spoofed flyers are rejected before upload', async () => {
+  inserted = [];
+  limits.clear();
+  const generate = mock.method(mediaFiles, 'generateFileUploadUrl');
+  try {
+    assert.equal((await submitFlyer(validSubmission, Buffer.alloc(5_000_001))).status, 400);
+    assert.equal((await submitFlyer(validSubmission, Buffer.from('not an image'))).status, 400);
+    assert.equal((await submitFlyer(validSubmission, Buffer.alloc(0))).status, 400);
+    assert.equal(generate.mock.callCount(), 0);
+    assert.equal(inserted.length, 0);
+  } finally {
+    generate.mock.restore();
+  }
+});
+
+test('a failed media upload does not save an event', async () => {
+  inserted = [];
+  limits.clear();
+  const fetchMock = mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }));
+  const logger = mock.method(console, 'error', () => {});
+  try {
+    assert.equal((await submitFlyer(validSubmission, png)).status, 503);
+    assert.equal(inserted.length, 0);
+  } finally {
+    fetchMock.mock.restore();
+    logger.mock.restore();
+  }
+});
+
+test('the 5 MB flyer limit is inclusive and MIME labels do not replace file detection', async () => {
+  limits.clear();
+  const maxSizePng = Buffer.alloc(5_000_000);
+  png.copy(maxSizePng);
+  const generate = mock.method(mediaFiles, 'generateFileUploadUrl', async (mime) => {
+    assert.equal(mime, 'image/png');
+    return { uploadUrl: 'https://upload.example.com/file' };
+  });
+  const fetchMock = mock.method(globalThis, 'fetch', async () => Response.json({ file: { id: 'test.png' } }));
+  try {
+    assert.equal((await submitFlyer(validSubmission, maxSizePng, 'image/jpeg')).status, 201);
+  } finally {
+    generate.mock.restore();
+    fetchMock.mock.restore();
+  }
+});
+
+test('JPEG file bytes are uploaded as JPEG regardless of the declared MIME type', async () => {
+  limits.clear();
+  const jpegHeader = Buffer.from('ffd8ffe000104a464946000101000001', 'hex');
+  const generate = mock.method(mediaFiles, 'generateFileUploadUrl', async (mime) => {
+    assert.equal(mime, 'image/jpeg');
+    return { uploadUrl: 'https://upload.example.com/file' };
+  });
+  const fetchMock = mock.method(globalThis, 'fetch', async (_url, options) => {
+    assert.equal(options.headers['Content-Type'], 'image/jpeg');
+    return Response.json({ file: { id: 'test.jpg' } });
+  });
+  try {
+    assert.equal((await submitFlyer(validSubmission, jpegHeader, 'image/png')).status, 201);
+  } finally {
+    generate.mock.restore();
+    fetchMock.mock.restore();
+  }
+});
+
+test('a flyer that fails Wix processing is deleted and the event is not saved', async () => {
+  inserted = [];
+  limits.clear();
+  const fetchMock = mock.method(globalThis, 'fetch', async () => Response.json({ file: { id: 'test.png' } }));
+  const descriptor = mock.method(mediaFiles, 'getFileDescriptor', async () => ({ operationStatus: 'FAILED' }));
+  const cleanup = mock.method(mediaFiles, 'bulkDeleteFiles');
+  const logger = mock.method(console, 'error', () => {});
+  try {
+    assert.equal((await submitFlyer(validSubmission, png)).status, 503);
+    assert.equal(inserted.length, 0);
+    assert.deepEqual(cleanup.mock.calls[0].arguments, [['test.png'], { permanent: true }]);
+  } finally {
+    fetchMock.mock.restore();
+    descriptor.mock.restore();
+    cleanup.mock.restore();
+    logger.mock.restore();
+  }
+});
 
 test('submission always saves pending with validated fields', async () => {
   inserted = [];

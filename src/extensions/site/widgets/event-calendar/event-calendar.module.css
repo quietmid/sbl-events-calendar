@@ -181,7 +181,7 @@
 .flyer {
   flex: 0 0 64px;
   width: 64px;
-  height: 80px;
+  height: 64px;
   object-fit: contain;
 }
 
@@ -222,15 +222,16 @@
 }
 
 .dialogHeading {
+  flex: 1;
   min-width: 0;
 }
 
 .dialogFlyer {
   display: block;
-  max-width: min(100%, 300px);
-  max-height: 240px;
-  width: auto;
+  width: min(100%, 300px);
+  aspect-ratio: 1;
   height: auto;
+  object-fit: contain;
   margin-bottom: 16px;
 }
 

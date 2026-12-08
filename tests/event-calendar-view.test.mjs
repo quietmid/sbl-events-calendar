@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { mock, test } from 'node:test';
+import { createClient } from '@wix/sdk';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
@@ -9,6 +10,9 @@ import ts from 'typescript';
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (context.parentURL?.endsWith('/event-submission.tsx')) {
+      if (specifier === '../../../../lib/events') {
+        return nextResolve(`${specifier}.ts`, context);
+      }
       if (specifier.endsWith('.module.css')) {
         return { url: 'data:text/javascript,export default {submitToggle:"submitToggle"}', shortCircuit: true };
       }
@@ -65,7 +69,44 @@ mock.module(new URL('../src/extensions/site/widgets/event-calendar/useEvents.ts'
 });
 
 const { default: EventCalendarView, EventDialog, SubmissionDialog } = await import('../src/extensions/site/widgets/event-calendar/event-calendar-view.tsx');
-const { default: EventSubmission, toSubmissionDate, validateSubmissionDates } = await import('../src/extensions/site/widgets/event-calendar/event-submission.tsx');
+const { default: EventSubmission, sendSubmission, toSubmissionDate, validateSubmissionDates } = await import('../src/extensions/site/widgets/event-calendar/event-submission.tsx');
+
+test('authenticated submissions carry a parseable multipart body with or without a flyer', async () => {
+  const client = createClient({
+    fetch: async (url, options) => {
+      const request = new Request(url, options);
+      assert.match(request.headers.get('content-type'), /^multipart\/form-data; boundary=/);
+      const form = await request.formData();
+      assert.equal(form.get('submission'), '{"name":"Test event"}');
+      const flyer = form.get('flyer');
+      assert.equal(flyer?.size ?? 0, expectedFlyerSize);
+      return Response.json({ message: 'ok' }, { status: 201 });
+    },
+  });
+  let expectedFlyerSize = 0;
+  client.enableContext('global');
+  try {
+    for (const withFlyer of [false, true]) {
+      const form = new FormData();
+      form.set('submission', '{"name":"Test event"}');
+      if (withFlyer) {
+        const flyer = new File(['flyer'], 'flyer.png', { type: 'image/png' });
+        expectedFlyerSize = flyer.size;
+        form.set('flyer', flyer);
+      }
+      const response = await sendSubmission('https://example.com/api/events', form);
+      assert.equal(response.status, 201);
+    }
+  } finally {
+    delete globalThis.__wix_context__;
+  }
+});
+
+test('a flyer over 5 MB is rejected before the request is sent', async () => {
+  const form = new FormData();
+  form.set('flyer', new File([new Uint8Array(5_000_001)], 'flyer.png', { type: 'image/png' }));
+  await assert.rejects(sendSubmission('https://example.com/api/events', form), /enintään 5 MB/);
+});
 
 test('monthly events appear once in date order without week headings', () => {
   const now = new Date();
@@ -98,12 +139,14 @@ test('submission offers a visible button without requiring Turnstile', () => {
   const html = renderToStaticMarkup(React.createElement(EventSubmission, { baseApiUrl: 'https://example.com' }));
   assert.match(html, /<button class="submitToggle" type="submit">Lähetä tarkistettavaksi<\/button>/);
   assert.match(html, /sähköpostiosoite, Instagram-käyttäjätunnus tai verkkosivun linkki/);
+  assert.match(html, /name="flyer" type="file" accept="image\/jpeg,image\/png"/);
+  assert.match(html, /suora linkki voi olla julkinen/);
 });
 
 test('submission uses typed dates, city and required event link without time or location fields', () => {
   const html = renderToStaticMarkup(React.createElement(EventSubmission, { baseApiUrl: 'https://example.com' }));
-  assert.match(html, /Alkamispäivä \(mm\/dd\/yyyy\)[\s\S]*name="startDate" type="text" placeholder="mm\/dd\/yyyy"/);
-  assert.match(html, /Päättymispäivä \(mm\/dd\/yyyy\)[\s\S]*name="endDate" type="text" placeholder="mm\/dd\/yyyy"/);
+  assert.match(html, /Alkamispäivä \(dd\/mm\/yyyy\)[\s\S]*name="startDate" type="text" placeholder="dd\/mm\/yyyy"/);
+  assert.match(html, /Päättymispäivä \(dd\/mm\/yyyy\)[\s\S]*name="endDate" type="text" placeholder="dd\/mm\/yyyy"/);
   assert.match(html, /Kaupunki <input name="city"[^>]*required/);
   assert.match(html, /Tapahtuman verkkosivu <input name="link"[^>]*placeholder="Facebook, Instagram tai verkkosivu"[^>]*required/);
   assert.match(html, /name="organizer" placeholder="Oma nimesi tai organisaatiosi nimi"/);
@@ -111,20 +154,22 @@ test('submission uses typed dates, city and required event link without time or 
   assert.doesNotMatch(html, /name="startTime"|name="endTime"|name="location"|datetime-local|repeatUntil|Toista viikoittain/);
 });
 
-test('typed dates use month/day order and reject invalid calendar dates', () => {
-  assert.equal(toSubmissionDate('12/07/2026'), '2026-12-07');
-  assert.equal(toSubmissionDate('02/29/2028'), '2028-02-29');
-  for (const date of ['02/29/2026', '13/01/2026', '2/01/2026', '2026-12-07']) {
+test('typed dates use day/month order and reject invalid calendar dates', () => {
+  assert.equal(toSubmissionDate('07/12/2026'), '2026-12-07');
+  assert.equal(toSubmissionDate('13/01/2026'), '2026-01-13');
+  assert.equal(toSubmissionDate('29/02/2028'), '2028-02-29');
+  for (const date of ['29/02/2026', '01/13/2026', '2/01/2026', '2026-12-07']) {
     assert.equal(toSubmissionDate(date), null);
   }
+  assert.match(validateSubmissionDates({ startDate: 'invalid', endDate: 'invalid' }).errors.start, /dd\/mm\/yyyy/);
 });
 
 test('submission dates allow one to seven days but reject earlier or longer events', () => {
-  const values = { startDate: '12/07/2026', endDate: '12/07/2026' };
+  const values = { startDate: '07/12/2026', endDate: '07/12/2026' };
   assert.deepEqual(validateSubmissionDates(values).errors, { start: '', end: '' });
-  assert.deepEqual(validateSubmissionDates({ ...values, endDate: '12/13/2026' }).errors, { start: '', end: '' });
-  assert.notEqual(validateSubmissionDates({ ...values, endDate: '12/06/2026' }).errors.end, '');
-  assert.notEqual(validateSubmissionDates({ ...values, endDate: '12/14/2026' }).errors.end, '');
+  assert.deepEqual(validateSubmissionDates({ ...values, endDate: '13/12/2026' }).errors, { start: '', end: '' });
+  assert.notEqual(validateSubmissionDates({ ...values, endDate: '06/12/2026' }).errors.end, '');
+  assert.notEqual(validateSubmissionDates({ ...values, endDate: '14/12/2026' }).errors.end, '');
 });
 
 test('the event dialog shows only Finnish dates for all-day submissions', () => {
@@ -140,6 +185,7 @@ test('an event flyer and city are shown beside the event title in Finnish', () =
   events = [event];
   const html = renderToStaticMarkup(React.createElement(EventCalendarView, { baseApiUrl: 'https://example.com' }));
   assert.match(html, /<img[^>]*src="https:\/\/example\.com\/flyer\.jpg"[^>]*alt="Tapahtuman Breaking Jam juliste"/);
+  assert.match(html, /<img[^>]*width="64"[^>]*height="64"/);
   assert.match(html, /<button[^>]*aria-haspopup="dialog"[^>]*>Breaking Jam<\/button>/);
   assert.match(html, /Kaikki kaupungit/);
   assert.match(html, /Helsinki/);

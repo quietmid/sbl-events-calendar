@@ -1,21 +1,22 @@
 import { httpClient } from '@wix/essentials';
 import { DateTime } from 'luxon';
 import { useId, useState, type FormEvent } from 'react';
+import { MAX_FLYER_BYTES } from '../../../../lib/events';
 import municipalities from '../../../../lib/finnish-municipalities-2026.json';
 import styles from './event-calendar.module.css';
 
 export function toSubmissionDate(value: string): string | null {
   if (!/^\d{2}\/\d{2}\/\d{4}$/.test(value)) return null;
-  const date = DateTime.fromFormat(value, 'MM/dd/yyyy');
-  return date.isValid && date.toFormat('MM/dd/yyyy') === value ? date.toISODate() : null;
+  const date = DateTime.fromFormat(value, 'dd/MM/yyyy');
+  return date.isValid && date.toFormat('dd/MM/yyyy') === value ? date.toISODate() : null;
 }
 
 export function validateSubmissionDates(values: { startDate: string; endDate: string }) {
   const start = toSubmissionDate(values.startDate);
   const end = toSubmissionDate(values.endDate);
   const errors = {
-    start: start ? '' : 'Anna kelvollinen päivämäärä muodossa mm/dd/yyyy.',
-    end: end ? '' : 'Anna kelvollinen päivämäärä muodossa mm/dd/yyyy.',
+    start: start ? '' : 'Anna kelvollinen päivämäärä muodossa dd/mm/yyyy.',
+    end: end ? '' : 'Anna kelvollinen päivämäärä muodossa dd/mm/yyyy.',
   };
   if (!start || !end) return { start, end, errors };
   const firstDay = DateTime.fromISO(start, { zone: 'Europe/Helsinki' });
@@ -24,6 +25,21 @@ export function validateSubmissionDates(values: { startDate: string; endDate: st
     errors.end = 'Päättymispäivä ei voi olla ennen alkamispäivää. Tapahtuma voi kestää enintään seitsemän päivää.';
   }
   return { start, end, errors };
+}
+
+export async function sendSubmission(url: string, body: FormData): Promise<Response> {
+  const flyer = body.get('flyer');
+  if (flyer instanceof File && flyer.size > MAX_FLYER_BYTES) {
+    throw new Error('Julisteen on oltava enintään 5 MB.');
+  }
+  const multipart = new Response(body);
+  const contentType = multipart.headers.get('Content-Type');
+  if (!contentType) throw new Error('Lähetyksen muodostaminen ei onnistunut.');
+  return httpClient.fetchWithAuth(url, {
+    method: 'POST',
+    headers: { 'Content-Type': contentType },
+    body: await multipart.blob(),
+  });
 }
 
 export default function EventSubmission({ baseApiUrl }: { baseApiUrl: string }) {
@@ -47,15 +63,16 @@ export default function EventSubmission({ baseApiUrl }: { baseApiUrl: string }) 
     if (!start || !end || errors.start || errors.end) return;
     setSending(true);
     try {
-      const response = await httpClient.fetchWithAuth(`${baseApiUrl}/api/events`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: values.get('name'), startDate: start, endDate: end,
-          city: values.get('city'), link: values.get('link'), organizer: values.get('organizer'),
-          contactEmail: values.get('contactEmail'), publicationConsent: values.has('publicationConsent'),
-          description: values.get('description'),
-        }),
-      });
+      const body = new FormData();
+      body.set('submission', JSON.stringify({
+        name: values.get('name'), startDate: start, endDate: end,
+        city: values.get('city'), link: values.get('link'), organizer: values.get('organizer'),
+        contactEmail: values.get('contactEmail'), publicationConsent: values.has('publicationConsent'),
+        description: values.get('description'),
+      }));
+      const flyer = values.get('flyer');
+      if (flyer instanceof File && flyer.name) body.set('flyer', flyer);
+      const response = await sendSubmission(`${baseApiUrl}/api/events`, body);
       const result: unknown = await response.json();
       if (!response.ok) {
         throw new Error(result && typeof result === 'object' && 'error' in result && typeof result.error === 'string'
@@ -79,8 +96,8 @@ export default function EventSubmission({ baseApiUrl }: { baseApiUrl: string }) 
       <p>Tapahtuma tarkistetaan ennen julkaisua. Lähetetyt tiedot julkaistaan hyväksytyn tapahtuman yhteydessä. Päivämäärät ilmoitetaan Suomen ajassa.</p>
       <p>Kaikki kentät ovat pakollisia, ellei toisin mainita. Tapahtuma voi kestää enintään viikon.</p>
       <label>Tapahtuman nimi <input name="name" maxLength={150} required /></label>
-      <label>Alkamispäivä (mm/dd/yyyy)
-        <input name="startDate" type="text" placeholder="mm/dd/yyyy" maxLength={10} required
+      <label>Alkamispäivä (dd/mm/yyyy)
+        <input name="startDate" type="text" placeholder="dd/mm/yyyy" maxLength={10} required
           value={startDate} aria-invalid={!!dateErrors.start} aria-describedby={dateErrors.start ? `${id}-start-error` : undefined}
           onChange={(event) => {
             setStartDate(event.target.value);
@@ -89,8 +106,8 @@ export default function EventSubmission({ baseApiUrl }: { baseApiUrl: string }) 
           }} />
       </label>
       {dateErrors.start && <span id={`${id}-start-error`} className={styles.fieldError} role="alert">{dateErrors.start}</span>}
-      <label>Päättymispäivä (mm/dd/yyyy)
-        <input name="endDate" type="text" placeholder="mm/dd/yyyy" maxLength={10} required
+      <label>Päättymispäivä (dd/mm/yyyy)
+        <input name="endDate" type="text" placeholder="dd/mm/yyyy" maxLength={10} required
           value={endDate} aria-invalid={!!dateErrors.end} aria-describedby={dateErrors.end ? `${id}-end-error` : undefined}
           onChange={(event) => {
             setEndDate(event.target.value);
@@ -106,6 +123,8 @@ export default function EventSubmission({ baseApiUrl }: { baseApiUrl: string }) 
       <label>Järjestäjän julkinen yhteystieto (sähköpostiosoite, Instagram-käyttäjätunnus tai verkkosivun linkki) <input name="contactEmail" type="text" placeholder="Sähköposti, Instagram, Facebook tai https://verkkosivu" maxLength={254} required /></label>
       <label><input name="publicationConsent" type="checkbox" required /> Hyväksyn tapahtuman tietojen ja yhteystiedon julkaisemisen.</label>
       <label>Kuvaus (valinnainen) <textarea name="description" maxLength={5000} rows={5} /></label>
+      <label>Juliste (valinnainen) <input name="flyer" type="file" accept="image/jpeg,image/png" /></label>
+      <p>JPEG tai PNG, enintään 5 MB. Kuva ei näy kalenterissa ennen hyväksyntää, mutta sen suora linkki voi olla julkinen.</p>
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
       <button className={styles.submitToggle} type="submit" disabled={sending}>Lähetä tarkistettavaksi</button>

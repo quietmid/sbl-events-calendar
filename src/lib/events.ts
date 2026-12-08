@@ -1,4 +1,5 @@
 export const EVENTS_COLLECTION_ID = '@suomenbreikkiliitt/event-calendar/events';
+export const MAX_FLYER_BYTES = 5_000_000;
 
 export type CityOption = {
   name: string;

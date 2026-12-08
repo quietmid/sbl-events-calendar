@@ -8,8 +8,10 @@ import { municipalityName } from '../../lib/municipalities';
 import { weeklyOccurrences } from '../../lib/recurrence';
 import { SubmissionError, validateSubmission } from '../../lib/submission';
 import { reserveSubmission } from '../../lib/submission-limit';
+import { uploadFlyer, validateFlyer, type Flyer } from '../../lib/flyer-upload';
 import {
   EVENTS_COLLECTION_ID,
+  MAX_FLYER_BYTES,
   type CityOption,
   type PublicEvent,
 } from '../../lib/events';
@@ -21,34 +23,78 @@ const MAX_EVENTS = 500;
 const PAGE_SIZE = 100;
 const MAX_SUBMISSION_BYTES = 16_384;
 
-async function readSubmission(request: Request): Promise<unknown> {
+async function readSubmission(request: Request): Promise<{ body: unknown; flyer: Flyer | null }> {
+  const contentType = request.headers.get('content-type') ?? '';
+  const isMultipart = contentType.toLowerCase().startsWith('multipart/form-data;');
+  const maximum = isMultipart ? MAX_FLYER_BYTES + MAX_SUBMISSION_BYTES : MAX_SUBMISSION_BYTES;
   const reader = request.body?.getReader();
   if (!reader) throw new SubmissionError('Ilmoitus puuttuu.');
-  const decoder = new TextDecoder();
-  let content = '';
+  const chunks: Uint8Array[] = [];
   let size = 0;
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MAX_SUBMISSION_BYTES) throw new SubmissionError('Ilmoitus on liian suuri.');
-    content += decoder.decode(value, { stream: true });
+    if (size > maximum) {
+      await reader.cancel();
+      throw new SubmissionError('Ilmoitus on liian suuri.');
+    }
+    chunks.push(value);
   }
+  const content = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    content.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  if (isMultipart) return readMultipart(content, contentType);
   try {
-    return JSON.parse(content + decoder.decode());
+    return { body: JSON.parse(new TextDecoder().decode(content)), flyer: null };
   } catch {
     throw new SubmissionError('Ilmoitus ei ole kelvollinen.');
   }
 }
 
+async function readMultipart(content: Uint8Array<ArrayBuffer>, contentType: string): Promise<{ body: unknown; flyer: Flyer | null }> {
+  let form: FormData;
+  try {
+    form = await new Response(content, { headers: { 'Content-Type': contentType } }).formData();
+  } catch {
+    throw new SubmissionError('Ilmoitus ei ole kelvollinen.');
+  }
+  const submissions = form.getAll('submission');
+  const flyers = form.getAll('flyer');
+  if (submissions.length !== 1 || typeof submissions[0] !== 'string' ||
+      new TextEncoder().encode(submissions[0]).byteLength > MAX_SUBMISSION_BYTES ||
+      flyers.length > 1 || (flyers[0] !== undefined && typeof flyers[0] === 'string')) {
+    throw new SubmissionError('Ilmoitus ei ole kelvollinen.');
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(submissions[0]);
+  } catch {
+    throw new SubmissionError('Ilmoitus ei ole kelvollinen.');
+  }
+  return { body, flyer: flyers[0] ? await validateFlyer(flyers[0]) : null };
+}
+
 export const POST: APIRoute = async ({ request }) => {
   try {
-    const body = await readSubmission(request);
+    const { body, flyer } = await readSubmission(request);
     const submission = validateSubmission(body);
     if (!await reserveSubmission(submission.contactEmail)) {
       return Response.json({ error: 'Voit lähettää enintään viisi ilmoitusta tunnissa tällä yhteystiedolla.' }, { status: 429 });
     }
-    await auth.elevate(items.insert)(EVENTS_COLLECTION_ID, submission);
+    const uploaded = flyer ? await uploadFlyer(flyer) : null;
+    try {
+      await auth.elevate(items.insert)(EVENTS_COLLECTION_ID, {
+        ...submission,
+        ...(uploaded ? { picture: uploaded.url } : {}),
+      });
+    } catch (error) {
+      if (uploaded) console.error('Event save failed after flyer upload; check for an orphaned file', uploaded.id);
+      throw error;
+    }
     return Response.json({ message: 'Tapahtuma lähetettiin tarkistettavaksi.' }, { status: 201 });
   } catch (error) {
     if (error instanceof SubmissionError) return Response.json({ error: error.message }, { status: 400 });

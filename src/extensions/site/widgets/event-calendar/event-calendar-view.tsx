@@ -228,7 +228,7 @@ function EventCalendarView({ baseApiUrl }: { baseApiUrl: string }) {
                         src={event.picture}
                         alt={`Tapahtuman ${event.name} juliste`}
                         width="64"
-                        height="80"
+                        height="64"
                         loading="lazy"
                         decoding="async"
                       />
