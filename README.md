@@ -12,19 +12,20 @@ Implemented:
 - [x] Display CMS flyer thumbnails and an event-details popup in Finnish.
 - [x] Add an organizer field and support formatted descriptions from the Wix CMS.
 - [x] Add anonymous submissions with server-side validation, pending status, and manual CMS moderation.
-- [x] Use `dd/mm/yyyy` for submission dates, including validation and tests (not yet released).
+- [x] Use `dd/mm/yyyy` for submission dates, including validation and tests.
 - [x] Add optional JPEG/PNG flyer uploads, maximum 5 MB, with server-side file-type and size checks.
 - [x] Enable the required Wix Media Manager permissions and verify submissions with and without a flyer on the `event_calendar` development site.
 - [x] Implement a shared limit of 5 submissions per contact per hour.
 - [x] Add automated tests for submissions, the limiter, approved-only reads, filtering, and the calendar.
 - [x] Release app version 2.0.0 with the current collection schemas.
 - [x] Update the site app to version 2.0.0 (confirmed by the site owner).
+- [x] Release version 3.0.0 with the latest date and flyer-upload changes and update the unpublished `event_calendar` development site.
 
 Before launch:
 
-- [ ] Release and update the app with the latest date and flyer-upload changes after approval.
-- [ ] Verify submissions and manual moderation in Wix using the steps below.
-- [ ] Verify uploaded flyer thumbnails in CMS and the approved calendar display.
+- [ ] Update any other intended site to version 3.0.0 after approval and verify its installed app.
+- [ ] Complete the Wix submission and moderation check below, including moderator access and test cleanup. Submissions and pending/approved/rejected visibility were verified in the `event_calendar` development preview.
+- [x] Verify an uploaded flyer thumbnail in CMS and the approved calendar display in the `event_calendar` development preview.
 - [ ] Verify CMS access is restricted to trusted moderators.
 - [ ] Automatically delete rejected submissions 30 days after rejection.
 - [ ] Define a privacy notice, legal basis, access/deletion process, and retention for other records.
@@ -144,9 +145,14 @@ Add `SCOPE.DC-MEDIA.MANAGE-MEDIAMANAGER` and `SCOPE.DC-MEDIA.READ-MEDIAMANAGER`
 to the app's Wix Dev Center permissions. An installed app must be updated and its permissions
 reapproved before uploads can work. Both permissions were added and submissions with and without
 a flyer succeeded in the `event_calendar` development-site preview, including a 3 MB JPEG.
-The CMS thumbnail and approved calendar display still need verification. The preview tests created
-two pending records, `COPILOT TEST - NO FLYER` and `COPILOT TEST - FLYER`, which should be
-removed along with the test flyer after verification.
+The uploaded flyer appeared in the CMS image field and in the approved calendar list and details
+dialog. A separate submission was hidden while pending, appeared after approval on its submitted
+date, and disappeared after rejection; that moderation test record was removed. The earlier
+`COPILOT TEST - NO FLYER` and `COPILOT TEST - FLYER` records are approved and visible in the
+development preview; remove them and the test flyer when they are no longer needed.
+Wix reported the development-site app update successful and lists the installed version as
+`^3.0.0`. The submission and moderation checks above were performed in the preview before the
+release, not against the installed release.
 The API sanitizes rich-text descriptions with an allowlist before the dialog renders the HTML;
 never render unsanitized descriptions. Wix Data query-builder values are passed as values rather than
 concatenated into SQL; any future SQL must use parameterized queries. Never trust a browser
