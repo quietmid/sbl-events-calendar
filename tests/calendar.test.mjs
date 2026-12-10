@@ -49,8 +49,8 @@ test('date labels show single days and multi-day ranges', () => {
   assert.equal(formatEventDates('2026-12-30T10:00:00', '2027-01-02T19:00:00'), '30.12.2026–2.1.2027');
 });
 
-test('all-day events use Helsinki dates and appear in the correct month', () => {
-  const newYear = { id: 'new-year', allDay: true, startDate: '2026-12-31T22:00:00.000Z', endDate: '2027-01-01T21:59:59.999Z' };
+test('date-only events use Helsinki dates and appear in the correct month', () => {
+  const newYear = { id: 'new-year', startDate: '2026-12-31T22:00:00.000Z', endDate: '2027-01-01T21:59:59.999Z' };
   assert.equal(formatEventDates(newYear.startDate, newYear.endDate), '1.1.');
   assert.deepEqual(getEventsForMonth(new Date(2026, 11, 1), [newYear]), []);
   assert.deepEqual(getEventsForMonth(new Date(2027, 0, 1), [newYear]), [newYear]);

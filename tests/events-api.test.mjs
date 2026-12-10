@@ -9,7 +9,7 @@ registerHooks({
     if (specifier === './municipalities' && context.parentURL?.endsWith('/src/lib/submission.ts')) {
       return nextResolve('./municipalities.ts', context);
     }
-    if ((specifier === '../../lib/events' || specifier === '../../lib/countries' || specifier === '../../lib/municipalities' || specifier === '../../lib/recurrence' || specifier === '../../lib/submission' || specifier === '../../lib/submission-limit' || specifier === '../../lib/flyer-upload') &&
+    if ((specifier === '../../lib/events' || specifier === '../../lib/countries' || specifier === '../../lib/municipalities' || specifier === '../../lib/submission' || specifier === '../../lib/submission-limit' || specifier === '../../lib/flyer-upload') &&
         context.parentURL?.endsWith('/src/pages/api/events.ts')) {
       return nextResolve(`${specifier}.ts`, context);
     }
@@ -171,8 +171,8 @@ async function getEvents(query = '') {
 }
 
 const validSubmission = {
-  name: 'Practice', city: 'Helsinki', startDate: '2026-12-07T18:00',
-  endDate: '2026-12-07T20:00', contactEmail: 'contact@example.com', organizer: 'Breaking crew',
+  name: 'Practice', city: 'Helsinki', startDate: '2026-12-07',
+  endDate: '2026-12-07', contactEmail: 'contact@example.com', organizer: 'Breaking crew',
   link: 'https://example.com', publicationConsent: true,
 };
 const submit = (body) => POST({ request: new Request('https://example.com/api/events', {
@@ -230,7 +230,7 @@ test('a submitted flyer stays out of the public feed until its event is approved
   limits.clear();
   const fetchMock = mock.method(globalThis, 'fetch', async () => Response.json({ file: { id: 'test.png' } }));
   try {
-    assert.equal((await submitFlyer({ ...validSubmission, startDate: '2026-11-22T18:00', endDate: '2026-11-22T20:00' }, png)).status, 201);
+    assert.equal((await submitFlyer({ ...validSubmission, startDate: '2026-11-22', endDate: '2026-11-22' }, png)).status, 201);
     const record = { ...inserted[0].item, _id: 'submitted-flyer' };
     rows.push(record);
     assert.equal((await getEvents()).some((event) => event.id === record._id), false);
@@ -330,11 +330,11 @@ test('submission always saves pending with validated fields', async () => {
   inserted = [];
   limits.clear();
   assert.equal((await submit({ ...validSubmission, city: 'helsinki', status: 'approved',
-    link: 'https://example.com', repeatUntil: '2027-01-31' })).status, 201);
+    link: 'https://example.com' })).status, 201);
   assert.equal(inserted.length, 1);
   assert.equal(inserted[0].item.status, 'pending');
   assert.equal(inserted[0].item.city, 'Helsinki');
-  assert.equal(inserted[0].item.startDate.toISOString(), '2026-12-07T16:00:00.000Z');
+  assert.equal(inserted[0].item.startDate.toISOString(), '2026-12-06T22:00:00.000Z');
 });
 
 test('invalid submissions never reach the collection', async () => {
@@ -342,9 +342,8 @@ test('invalid submissions never reach the collection', async () => {
   const valid = validSubmission;
   assert.equal((await submit({ ...valid, city: 'Helsinkii' })).status, 400);
   assert.equal((await submit({ ...valid, endDate: '' })).status, 400);
-  assert.equal((await submit({ ...valid, endDate: valid.startDate })).status, 400);
-  assert.equal((await submit({ ...valid, endDate: '2026-12-06T20:00' })).status, 400);
-  assert.equal((await submit({ ...valid, startDate: '2026-02-29T18:00' })).status, 400);
+  assert.equal((await submit({ ...valid, endDate: '2026-12-06' })).status, 400);
+  assert.equal((await submit({ ...valid, startDate: '2026-02-29' })).status, 400);
   assert.equal((await submit({ ...valid, contactEmail: '' })).status, 400);
   assert.equal((await submit({ ...valid, contactEmail: '@bad handle' })).status, 400);
   assert.equal((await submit({ ...valid, organizer: '' })).status, 400);
@@ -389,28 +388,17 @@ test('equivalent website contacts share the per-contact limit', async () => {
   assert.equal((await submit({ ...validSubmission, contactEmail: 'facebook.com/breakingcrew' })).status, 429);
 });
 
-test('date-only submissions save inclusive Helsinki days and reject invalid ranges', async () => {
+test('date-only submissions allow equal and later end dates but reject earlier dates', async () => {
   limits.clear();
   inserted = [];
   const submission = { ...validSubmission, startDate: '2027-03-28', endDate: '2027-03-28' };
   assert.equal((await submit(submission)).status, 201);
-  assert.equal(inserted[0].item.allDay, true);
+  assert.ok(!('allDay' in inserted[0].item));
   assert.equal(inserted[0].item.startDate.toISOString(), '2027-03-27T22:00:00.000Z');
   assert.equal(inserted[0].item.endDate.toISOString(), '2027-03-28T20:59:59.999Z');
   assert.equal((await submit({ ...submission, endDate: '2027-03-27' })).status, 400);
-  assert.equal((await submit({ ...submission, endDate: '2027-04-04' })).status, 400);
+  assert.equal((await submit({ ...submission, endDate: '2027-04-04' })).status, 201);
   assert.equal((await submit({ ...submission, startDate: '2027-02-29' })).status, 400);
-});
-
-test('approved date-only events expose the all-day flag without affecting existing timed events', async () => {
-  rows.push({ ...rows[0], _id: 'all-day', allDay: true, startDate: '2026-11-22T22:00:00.000Z', endDate: '2026-11-23T21:59:59.999Z' });
-  try {
-    const events = await getEvents();
-    assert.equal(events.find((item) => item.id === 'all-day').allDay, true);
-    assert.equal(events.find((item) => item.id === 'approved').allDay, false);
-  } finally {
-    rows.pop();
-  }
 });
 
 test('the per-contact limit is atomic and expires after one hour', async () => {
@@ -462,43 +450,6 @@ test('approved events can omit optional contact and description without breaking
     assert.equal(optional.contactEmail, null);
     assert.equal(optional.description, null);
     assert.ok(events.some((item) => item.id === 'approved'));
-  } finally {
-    rows.pop();
-  }
-});
-
-test('approved weekly events appear in later months and honour cancelled dates', async () => {
-  rows.push({
-    ...rows[0], _id: 'weekly',
-    startDate: '2026-10-19T15:00:00.000Z',
-    endDate: '2026-10-19T17:00:00.000Z',
-    repeatUntil: '2026-12-31T21:59:59.999Z',
-    cancelledDates: '2026-11-09',
-  });
-  try {
-    const events = await getEvents();
-    const weekly = events.filter((item) => item.id.startsWith('weekly:'));
-    assert.deepEqual(weekly.map((item) => item.startDate), [
-      '2026-11-02T16:00:00.000Z', '2026-11-16T16:00:00.000Z',
-      '2026-11-23T16:00:00.000Z', '2026-11-30T16:00:00.000Z',
-    ]);
-  } finally {
-    rows.pop();
-  }
-});
-
-test('weekly Finnish events retain local time across the daylight-saving transition', async () => {
-  rows.push({
-    ...rows[0], _id: 'summer-weekly',
-    startDate: '2027-03-22T16:00:00.000Z',
-    repeatUntil: '2027-04-04T20:59:59.999Z',
-  });
-  try {
-    const request = new Request('https://example.com/api/events?from=2027-03-01&to=2027-04-01');
-    const body = await (await GET({ request })).json();
-    assert.deepEqual(body.events.filter((item) => item.id.startsWith('summer-weekly:')).map((item) => item.startDate), [
-      '2027-03-22T16:00:00.000Z', '2027-03-29T15:00:00.000Z',
-    ]);
   } finally {
     rows.pop();
   }

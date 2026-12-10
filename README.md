@@ -110,15 +110,12 @@ Instagram username/profile or HTTPS link and consent to publication are required
 submissions. Include `https://` in a bare website address so it is not mistaken for an
 Instagram username.
 Dates are typed as `dd/mm/yyyy`; the end date initially follows the start date until edited.
-Submissions represent whole calendar days in Helsinki time and may last at most seven days.
-The `allDay` collection field distinguishes these from existing events with specific times.
-Adding this field requires a major app release and a site app update before submissions can
-be verified; wait up to five minutes for the schema to propagate.
+Submissions represent whole calendar days in Helsinki time. The end date may equal the start
+date but cannot be earlier. New submissions do not carry an `allDay` flag, and recurring events
+are not supported.
 
-The submission form does not offer recurring events. Existing weekly events continue to use
-Finnish local time. In CMS, add cancelled occurrence dates to `cancelledDates` as comma-separated
-`YYYY-MM-DD` dates. `location`, `repeatUntil` and `cancelledDates` are new collection fields: release a
-major version and update the app on the site before testing. Review new records in CMS and
+`location` is a collection field for existing CMS-managed event details and is not part of the
+submission form. Review new records in CMS and
 change `status` from `pending` to `approved` to publish them; use `rejected` to hide them.
 Check CMS access permissions, since anyone allowed to edit the collection can change status.
 

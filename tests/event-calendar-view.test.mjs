@@ -164,17 +164,16 @@ test('typed dates use day/month order and reject invalid calendar dates', () => 
   assert.match(validateSubmissionDates({ startDate: 'invalid', endDate: 'invalid' }).errors.start, /dd\/mm\/yyyy/);
 });
 
-test('submission dates allow one to seven days but reject earlier or longer events', () => {
+test('submission dates allow equal and later end dates but reject earlier dates', () => {
   const values = { startDate: '07/12/2026', endDate: '07/12/2026' };
   assert.deepEqual(validateSubmissionDates(values).errors, { start: '', end: '' });
-  assert.deepEqual(validateSubmissionDates({ ...values, endDate: '13/12/2026' }).errors, { start: '', end: '' });
+  assert.deepEqual(validateSubmissionDates({ ...values, endDate: '14/12/2026' }).errors, { start: '', end: '' });
   assert.notEqual(validateSubmissionDates({ ...values, endDate: '06/12/2026' }).errors.end, '');
-  assert.notEqual(validateSubmissionDates({ ...values, endDate: '14/12/2026' }).errors.end, '');
 });
 
-test('the event dialog shows only Finnish dates for all-day submissions', () => {
+test('the event dialog shows only Finnish dates for submissions', () => {
   const html = renderToStaticMarkup(React.createElement(EventDialog, {
-    event: { ...event, allDay: true, startDate: '2026-11-30T22:00:00.000Z', endDate: '2026-12-01T21:59:59.999Z' },
+    event: { ...event, startDate: '2026-11-30T22:00:00.000Z', endDate: '2026-12-01T21:59:59.999Z' },
     onDismiss() {}, trigger: null,
   }));
   assert.match(html, /<dt>Päivämäärä<\/dt><dd>1\.12\.<\/dd>/);
@@ -225,7 +224,7 @@ test('the event dialog separates labeled details and retains formatted content a
     event: { ...event, description: '<p>Open <strong>practice</strong></p>', link: 'https://example.com/event' },
     onDismiss() {}, trigger: null,
   }));
-  assert.match(html, /<dt>Aika<\/dt><dd>/);
+  assert.match(html, /<dt>Päivämäärä<\/dt><dd>/);
   assert.match(html, /<dt>Kaupunki<\/dt><dd>Helsinki<\/dd>/);
   assert.match(html, /<dt>Järjestäjä<\/dt><dd>Breaking crew<\/dd>/);
   assert.match(html, /<dt>Yhteystiedot<\/dt><dd>events@example.com<\/dd>/);

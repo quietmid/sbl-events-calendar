@@ -9,21 +9,8 @@ const eventsCollection = {
   displayField: 'name',
   fields: [
     { key: 'name', displayName: 'Nimi', type: 'TEXT' },
-    { key: 'startDate', displayName: 'Alkuaika', type: 'DATETIME' },
-    { key: 'endDate', displayName: 'Päättymisaika', type: 'DATETIME' },
-    { key: 'allDay', displayName: 'Koko päivän tapahtuma', type: 'BOOLEAN' },
-    {
-      key: 'repeatUntil',
-      displayName: 'Viikoittainen toisto päättyy',
-      description: 'Viimeisen mahdollisen toistopäivän loppu Suomen ajassa.',
-      type: 'DATETIME',
-    },
-    {
-      key: 'cancelledDates',
-      displayName: 'Perutut toistopäivät',
-      description: 'Perutut päivämäärät muodossa VVVV-KK-PP, pilkuilla erotettuina.',
-      type: 'TEXT',
-    },
+    { key: 'startDate', displayName: 'Alkamispäivä', type: 'DATETIME' },
+    { key: 'endDate', displayName: 'Päättymispäivä', type: 'DATETIME' },
     {
       key: 'city',
       displayName: 'Kaupunki tai kunta',

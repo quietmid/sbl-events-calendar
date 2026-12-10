@@ -5,7 +5,6 @@ import type { APIRoute } from 'astro';
 import sanitizeHtml from 'sanitize-html';
 import { countryCode } from '../../lib/countries';
 import { municipalityName } from '../../lib/municipalities';
-import { weeklyOccurrences } from '../../lib/recurrence';
 import { SubmissionError, validateSubmission } from '../../lib/submission';
 import { reserveSubmission } from '../../lib/submission-limit';
 import { uploadFlyer, validateFlyer, type Flyer } from '../../lib/flyer-upload';
@@ -108,9 +107,6 @@ type EventRecord = {
   name?: unknown;
   startDate?: unknown;
   endDate?: unknown;
-  allDay?: unknown;
-  repeatUntil?: unknown;
-  cancelledDates?: unknown;
   country?: unknown;
   city?: unknown;
   organizer?: unknown;
@@ -211,7 +207,6 @@ function toPublicEvent(item: EventRecord): PublicEvent {
     name: requiredString(item.name, 'name'),
     startDate: toIsoDateTime(item.startDate, 'startDate'),
     endDate: toOptionalIsoDateTime(item.endDate),
-    allDay: item.allDay === true,
     city: municipalityName(item.city),
     organizer: typeof item.organizer === 'string' && item.organizer.trim() ? item.organizer.trim() : null,
     location: typeof item.location === 'string' && item.location.trim() ? item.location.trim() : null,
@@ -284,8 +279,7 @@ export const GET: APIRoute = async ({ request }) => {
     const dateOverlapFilter = items
       .filter()
       .ge('startDate', from)
-      .or(items.filter().ge('endDate', from))
-      .or(items.filter().ge('repeatUntil', new Date(from.getTime() - 7 * 24 * 60 * 60 * 1000)));
+      .or(items.filter().ge('endDate', from));
     const query = elevatedQuery(EVENTS_COLLECTION_ID)
       .eq('status', 'approved')
       .lt('startDate', to)
@@ -299,8 +293,8 @@ export const GET: APIRoute = async ({ request }) => {
     while (true) {
       for (const item of result.items) {
         if (!isFinnishEvent(item)) continue;
-        const occurrences = weeklyOccurrences(toPublicEvent(item), item.repeatUntil, item.cancelledDates, { from, to });
-        total += occurrences.length;
+        const event = toPublicEvent(item);
+        total += 1;
         const city = municipalityName(item.city);
         if (city) {
           let option = cityOptions.get(city);
@@ -308,16 +302,14 @@ export const GET: APIRoute = async ({ request }) => {
             option = { name: city, count: 0 };
             cityOptions.set(city, option);
           }
-          option.count += occurrences.length;
+          option.count += 1;
         }
         if (!requestedCity || requestedCity === city) {
-          for (const occurrence of occurrences) {
-            events.push(occurrence);
-            events.sort((a, b) => Date.parse(a.startDate) - Date.parse(b.startDate));
-            if (events.length > MAX_EVENTS) {
-              events.pop();
-              truncated = true;
-            }
+          events.push(event);
+          events.sort((a, b) => Date.parse(a.startDate) - Date.parse(b.startDate));
+          if (events.length > MAX_EVENTS) {
+            events.pop();
+            truncated = true;
           }
         }
       }

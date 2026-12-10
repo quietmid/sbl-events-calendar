@@ -21,8 +21,8 @@ export function validateSubmissionDates(values: { startDate: string; endDate: st
   if (!start || !end) return { start, end, errors };
   const firstDay = DateTime.fromISO(start, { zone: 'Europe/Helsinki' });
   const lastDay = DateTime.fromISO(end, { zone: 'Europe/Helsinki' });
-  if (lastDay < firstDay || lastDay >= firstDay.plus({ days: 7 })) {
-    errors.end = 'Päättymispäivä ei voi olla ennen alkamispäivää. Tapahtuma voi kestää enintään seitsemän päivää.';
+  if (lastDay < firstDay) {
+    errors.end = 'Päättymispäivä ei voi olla ennen alkamispäivää.';
   }
   return { start, end, errors };
 }
@@ -94,7 +94,7 @@ export default function EventSubmission({ baseApiUrl }: { baseApiUrl: string }) 
   return (
     <form className={styles.submission} onSubmit={submit}>
       <p>Tapahtuma tarkistetaan ennen julkaisua. Lähetetyt tiedot julkaistaan hyväksytyn tapahtuman yhteydessä. Päivämäärät ilmoitetaan Suomen ajassa.</p>
-      <p>Kaikki kentät ovat pakollisia, ellei toisin mainita. Tapahtuma voi kestää enintään viikon.</p>
+      <p>Kaikki kentät ovat pakollisia, ellei toisin mainita.</p>
       <label>Tapahtuman nimi <input name="name" maxLength={150} required /></label>
       <label>Alkamispäivä (dd/mm/yyyy)
         <input name="startDate" type="text" placeholder="dd/mm/yyyy" maxLength={10} required

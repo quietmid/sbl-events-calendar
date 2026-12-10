@@ -11,7 +11,6 @@ export type PublicEvent = {
   name: string;
   startDate: string;
   endDate: string | null;
-  allDay: boolean;
   city: string | null;
   organizer: string | null;
   location: string | null;
